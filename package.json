@@ -1,0 +1,13 @@
+{
+  "name": "nusaguard-nlp",
+  "private": true,
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:backend": "cd backend && .venv/bin/uvicorn main:app --reload --port 8000",
+    "dev:frontend": "bun --cwd frontend run dev",
+    "build": "bun --cwd frontend run build"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5"
+  }
+}
