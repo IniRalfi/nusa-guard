@@ -2,6 +2,7 @@ import csv
 import re
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 SLANG_CSV_PATH = Path(__file__).resolve().parent / "data" / "kamus_slang.csv"
 
@@ -80,36 +81,81 @@ def load_slang_dictionary() -> dict[str, str]:
     return slang_dict
 
 
-def _normalize_token(token: str, slang_dict: dict[str, str]) -> str:
-    """Normalize leetspeak inside alphanumeric words and map known slang."""
+def _normalize_token_detailed(
+    token: str, slang_dict: dict[str, str]
+) -> tuple[str, dict[str, str] | None, dict[str, str] | None]:
+    """Normalize a single token and return any leetspeak or slang transformation."""
     if token.isdigit():
-        return ""
+        return "", None, None
+
+    leet_fix: dict[str, str] | None = None
+    slang_fix: dict[str, str] | None = None
 
     if any(ch.isalpha() for ch in token) and any(ch.isdigit() for ch in token):
-        token = token.translate(LEETSPEAK_MAP)
+        translated = token.translate(LEETSPEAK_MAP)
+        if translated != token:
+            leet_fix = {"original": token, "normalized": translated}
+        token = translated
 
     token = re.sub(r"\d+", "", token)
     if not token:
-        return ""
+        return "", leet_fix, None
 
-    return slang_dict.get(token, token)
+    formal = slang_dict.get(token, token)
+    if formal != token:
+        slang_fix = {"original": token, "normalized": formal}
+
+    return formal, leet_fix, slang_fix
 
 
-def clean_text(text: str) -> str:
-    """Clean and normalize Indonesian social/comment text for NLP inference."""
+def analyze_text(text: str) -> dict[str, Any]:
+    """Clean text and return detailed preprocessing transformations."""
     if not text:
-        return ""
+        return {
+            "clean_text": "",
+            "removed_urls": [],
+            "removed_mentions": [],
+            "leetspeak_fixes": [],
+            "slang_fixes": [],
+            "token_count": 0,
+        }
 
-    normalized = text.lower()
-    normalized = URL_PATTERN.sub(" ", normalized)
+    lowered = text.lower()
+    removed_urls = URL_PATTERN.findall(lowered)
+    removed_mentions = MENTION_PATTERN.findall(lowered)
+
+    normalized = URL_PATTERN.sub(" ", lowered)
     normalized = MENTION_PATTERN.sub(" ", normalized)
     normalized = NON_ALNUM_PATTERN.sub(" ", normalized)
 
     slang_dict = load_slang_dictionary()
-    tokens = [
-        _normalize_token(token, slang_dict)
-        for token in WHITESPACE_PATTERN.split(normalized.strip())
-        if token
-    ]
+    clean_tokens: list[str] = []
+    leetspeak_fixes: list[dict[str, str]] = []
+    slang_fixes: list[dict[str, str]] = []
 
-    return " ".join(token for token in tokens if token)
+    for raw_token in WHITESPACE_PATTERN.split(normalized.strip()):
+        if not raw_token:
+            continue
+        cleaned_token, leet_fix, slang_fix = _normalize_token_detailed(
+            raw_token, slang_dict
+        )
+        if leet_fix:
+            leetspeak_fixes.append(leet_fix)
+        if slang_fix:
+            slang_fixes.append(slang_fix)
+        if cleaned_token:
+            clean_tokens.append(cleaned_token)
+
+    return {
+        "clean_text": " ".join(clean_tokens),
+        "removed_urls": removed_urls,
+        "removed_mentions": removed_mentions,
+        "leetspeak_fixes": leetspeak_fixes,
+        "slang_fixes": slang_fixes,
+        "token_count": len(clean_tokens),
+    }
+
+
+def clean_text(text: str) -> str:
+    """Clean and normalize Indonesian social/comment text for NLP inference."""
+    return str(analyze_text(text)["clean_text"])

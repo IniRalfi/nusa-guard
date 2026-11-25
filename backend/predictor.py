@@ -4,14 +4,14 @@ from typing import Any, Literal
 
 import joblib
 
-from preprocessing import clean_text
+from preprocessing import analyze_text
 
 PredictionLabel = Literal["aman", "spam", "hate_speech"]
 VALID_LABELS: tuple[PredictionLabel, ...] = ("aman", "spam", "hate_speech")
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "model_pipeline.joblib"
 
 SPAM_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(https?://|www\.|wa\.me/|bit\.ly/)", re.IGNORECASE),
+    re.compile(r"(https?://\S+|www\.\S+|wa\.me/\S+|bit\.ly/\S+)", re.IGNORECASE),
     re.compile(
         r"\b(promo|diskon|murah|order|pesan|beli|sedia|ampuh|peninggi|pelangsing|"
         r"pemutih|slot|gacor|maxwin|jackpot|judi|togel|pinjol|cair|cek ig|"
@@ -66,13 +66,75 @@ class NusaGuardPredictor:
             self.mode = "ml_model"
 
     def predict(self, raw_text: str) -> dict[str, Any]:
-        """Run text preprocessing and return classification label and probabilities."""
-        cleaned = clean_text(raw_text)
+        """Run text preprocessing and return classification label, probabilities, and explanation."""
+        analysis = analyze_text(raw_text)
+        cleaned = str(analysis["clean_text"])
 
         if self.model_loaded and self.model is not None:
-            return self._predict_with_model(raw_text, cleaned)
+            result = self._predict_with_model(raw_text, cleaned)
+        else:
+            result = self._predict_with_fallback(raw_text, cleaned)
 
-        return self._predict_with_fallback(raw_text, cleaned)
+        sorted_probs = sorted(result["probabilities"].values(), reverse=True)
+        margin = (
+            round(sorted_probs[0] - sorted_probs[1], 4)
+            if len(sorted_probs) >= 2
+            else 1.0
+        )
+
+        result["explanation"] = {
+            "engine_mode": self.mode,
+            "token_count": analysis["token_count"],
+            "removed_urls": analysis["removed_urls"],
+            "removed_mentions": analysis["removed_mentions"],
+            "leetspeak_fixes": analysis["leetspeak_fixes"],
+            "slang_fixes": analysis["slang_fixes"],
+            "matched_triggers": result.pop("matched_triggers"),
+            "reasons": result.pop("reasons"),
+            "confidence_margin": margin,
+            "needs_review": result["confidence"] < 0.75,
+        }
+        return result
+
+    def _extract_model_top_tokens(self, cleaned: str, predicted_label: str) -> list[str]:
+        """Extract top contributing tokens when using a scikit-learn text pipeline."""
+        try:
+            if not hasattr(self.model, "named_steps"):
+                return []
+            steps = list(self.model.named_steps.values())
+            if len(steps) < 2:
+                return []
+            vectorizer, classifier = steps[0], steps[-1]
+            if not hasattr(vectorizer, "transform") or not hasattr(
+                vectorizer, "get_feature_names_out"
+            ):
+                return []
+
+            vec = vectorizer.transform([cleaned])
+            feature_names = vectorizer.get_feature_names_out()
+            nonzero_indices = vec.nonzero()[1]
+            if len(nonzero_indices) == 0:
+                return []
+
+            if hasattr(classifier, "coef_") and hasattr(classifier, "classes_"):
+                class_list = [str(c) for c in classifier.classes_]
+                if predicted_label in class_list:
+                    cls_idx = class_list.index(predicted_label)
+                    coefs = (
+                        classifier.coef_[cls_idx]
+                        if classifier.coef_.shape[0] > 1
+                        else classifier.coef_[0]
+                    )
+                    scored = [
+                        (str(feature_names[i]), float(vec[0, i] * coefs[i]))
+                        for i in nonzero_indices
+                    ]
+                    scored.sort(key=lambda item: item[1], reverse=True)
+                    return [tok for tok, score in scored[:5] if score > 0]
+
+            return [str(feature_names[i]) for i in nonzero_indices[:5]]
+        except Exception:
+            return []
 
     def _predict_with_model(self, raw_text: str, cleaned: str) -> dict[str, Any]:
         predicted_label = str(self.model.predict([cleaned])[0])
@@ -89,34 +151,70 @@ class NusaGuardPredictor:
                 probabilities[predicted_label] = 1.0
 
         confidence = max(probabilities.values()) if probabilities else 1.0
+        top_tokens = self._extract_model_top_tokens(cleaned, predicted_label)
+        reasons = [
+            f"Diklasifikasikan oleh model ML (.joblib) ke kategori '{predicted_label}' dengan keyakinan {round(confidence * 100)}%."
+        ]
+        if top_tokens:
+            reasons.append(
+                f"Token berkontribusi tertinggi: {', '.join(top_tokens)}."
+            )
+
         return {
             "raw_text": raw_text,
             "clean_text": cleaned,
             "label": predicted_label,
             "confidence": round(confidence, 4),
             "probabilities": probabilities,
+            "matched_triggers": top_tokens,
+            "reasons": reasons,
         }
 
     def _predict_with_fallback(self, raw_text: str, cleaned: str) -> dict[str, Any]:
-        spam_hits = sum(len(pattern.findall(raw_text)) for pattern in SPAM_PATTERNS)
+        spam_matches: list[str] = []
+        for pattern in SPAM_PATTERNS:
+            for match in pattern.findall(raw_text):
+                token = str(match).strip()
+                if token and token.lower() not in [m.lower() for m in spam_matches]:
+                    spam_matches.append(token)
+
         cleaned_tokens = set(cleaned.split())
-        hate_hits = sum(1 for kw in HATE_SPEECH_KEYWORDS if kw in cleaned_tokens or kw in cleaned)
+        hate_matches = sorted(
+            kw
+            for kw in HATE_SPEECH_KEYWORDS
+            if kw in cleaned_tokens or (" " in kw and kw in cleaned)
+        )
+
+        spam_hits = len(spam_matches)
+        hate_hits = len(hate_matches)
 
         if hate_hits > 0 and hate_hits >= spam_hits:
             hs_prob = min(0.86 + (hate_hits - 1) * 0.04, 0.96)
             spam_prob = 0.04
             aman_prob = round(1.0 - hs_prob - spam_prob, 4)
             label: PredictionLabel = "hate_speech"
+            matched_triggers = hate_matches
+            reasons = [
+                f"Terdeteksi kata bermuatan penghinaan atau ujaran kasar ({', '.join(hate_matches)})."
+            ]
         elif spam_hits > 0:
             spam_prob = min(0.84 + (spam_hits - 1) * 0.05, 0.96)
             hs_prob = 0.03
             aman_prob = round(1.0 - spam_prob - hs_prob, 4)
             label = "spam"
+            matched_triggers = spam_matches
+            reasons = [
+                f"Terdeteksi pola promosi atau tautan mencurigakan ({', '.join(spam_matches)})."
+            ]
         else:
             aman_prob = 0.92
             spam_prob = 0.05
             hs_prob = 0.03
             label = "aman"
+            matched_triggers = []
+            reasons = [
+                "Tidak ditemukan kata kasar, ujaran kebencian, maupun pola tautan/promosi spam."
+            ]
 
         probabilities = {
             "aman": round(aman_prob, 4),
@@ -130,4 +228,6 @@ class NusaGuardPredictor:
             "label": label,
             "confidence": probabilities[label],
             "probabilities": probabilities,
+            "matched_triggers": matched_triggers,
+            "reasons": reasons,
         }
