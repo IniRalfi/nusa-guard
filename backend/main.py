@@ -3,12 +3,15 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from database import (
     delete_comment,
+    export_training_csv,
     init_db,
     list_comments,
+    relabel_comment,
     restore_comment,
     save_comment,
 )
@@ -80,6 +83,10 @@ class HealthResponse(BaseModel):
     mode: str
 
 
+class RelabelRequest(BaseModel):
+    label: Literal["aman", "spam", "hate_speech"]
+
+
 @app.get("/api/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
     """Return server status and whether the ML model artifact is loaded."""
@@ -134,6 +141,27 @@ def restore_quarantined_comment(comment_id: str) -> dict[str, Any]:
     if not restore_comment(comment_id):
         raise HTTPException(status_code=404, detail="Komentar tidak ditemukan")
     return {"status": "ok", "id": comment_id}
+
+
+@app.patch("/api/comments/{comment_id}/label")
+def update_comment_label(comment_id: str, payload: RelabelRequest) -> dict[str, Any]:
+    """Relabel a comment for future model retraining (active learning)."""
+    if not relabel_comment(comment_id, payload.label):
+        raise HTTPException(status_code=404, detail="Komentar tidak ditemukan")
+    return {"status": "ok", "id": comment_id, "label": payload.label}
+
+
+@app.get("/api/dataset/export")
+def export_dataset() -> Response:
+    """Download labeled comments as CSV for retraining in Google Colab."""
+    csv_content = export_training_csv()
+    return Response(
+        content=csv_content,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="nusaguard_training_data.csv"'
+        },
+    )
 
 
 @app.delete("/api/comments/{comment_id}")

@@ -4,6 +4,7 @@ import {
   Activity,
   CheckCircle2,
   Clock,
+  Download,
   Loader2,
   PanelRightClose,
   RotateCcw,
@@ -30,8 +31,10 @@ interface AiInspectorDrawerProps {
     blocked: number;
   };
   isSubmitting: boolean;
+  exportDatasetUrl: string;
   onSimulateComment: (author: string, text: string) => Promise<void>;
   onInspectQuarantinedComment: (comment: CommentItem) => Promise<void>;
+  onRelabelComment: (commentId: string, newLabel: PredictionLabel) => void;
   onRestoreComment: (commentId: string) => void;
   onDeleteQuarantinedComment: (commentId: string) => void;
 }
@@ -87,8 +90,10 @@ export function AiInspectorDrawer({
   quarantinedComments,
   stats,
   isSubmitting,
+  exportDatasetUrl,
   onSimulateComment,
   onInspectQuarantinedComment,
+  onRelabelComment,
   onRestoreComment,
   onDeleteQuarantinedComment,
 }: AiInspectorDrawerProps) {
@@ -342,6 +347,20 @@ export function AiInspectorDrawer({
             </div>
           ) : (
             <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <span className="text-xs text-slate-600">
+                  Koreksi label untuk data latih baru
+                </span>
+                <a
+                  href={exportDatasetUrl}
+                  download="nusaguard_training_data.csv"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2391FF] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-blue-600"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export CSV Data Latih</span>
+                </a>
+              </div>
+
               {quarantinedComments.map((comment) => {
                 const isSpam = comment.label === "spam";
                 const confidencePct = Math.round(comment.confidence * 100);
@@ -352,9 +371,16 @@ export function AiInspectorDrawer({
                     className="rounded-xl border border-slate-200 bg-white p-3.5"
                   >
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-900">
-                        {comment.author}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-900">
+                          {comment.author}
+                        </span>
+                        {comment.humanLabel && (
+                          <span className="rounded bg-[#FFF83F] px-1.5 py-0.5 text-[10px] font-medium text-slate-900">
+                            Dikoreksi
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
                           isSpam
@@ -371,18 +397,36 @@ export function AiInspectorDrawer({
                     </p>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={async () => {
-                          await onInspectQuarantinedComment(comment);
-                          setActiveTab("inspector");
-                        }}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#2391FF] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-blue-600 disabled:bg-slate-300"
-                      >
-                        <Activity className="h-3 w-3" />
-                        <span>Lihat Pipeline</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={async () => {
+                            await onInspectQuarantinedComment(comment);
+                            setActiveTab("inspector");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#2391FF] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-blue-600 disabled:bg-slate-300"
+                        >
+                          <Activity className="h-3 w-3" />
+                          <span>Lihat Pipeline</span>
+                        </button>
+
+                        <select
+                          aria-label="Koreksi label komentar karantina"
+                          value={comment.label}
+                          onChange={(e) =>
+                            onRelabelComment(
+                              comment.id,
+                              e.target.value as PredictionLabel
+                            )
+                          }
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 focus:border-[#2391FF] focus:outline-none"
+                        >
+                          <option value="aman">Label: Aman</option>
+                          <option value="spam">Label: Spam</option>
+                          <option value="hate_speech">Label: Hate Speech</option>
+                        </select>
+                      </div>
 
                       <div className="flex gap-2">
                         <button

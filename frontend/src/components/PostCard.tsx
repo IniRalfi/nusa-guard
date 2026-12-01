@@ -11,7 +11,11 @@ import {
   UserCircle2,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import type { CommentItem, NewsPost } from "@/types/moderation";
+import type {
+  CommentItem,
+  NewsPost,
+  PredictionLabel,
+} from "@/types/moderation";
 
 interface PostCardProps {
   post: NewsPost;
@@ -25,6 +29,7 @@ interface PostCardProps {
     author: string,
     text: string
   ) => Promise<boolean>;
+  onRelabelComment: (commentId: string, newLabel: PredictionLabel) => void;
   onDeleteComment: (commentId: string) => void;
   onOpenDrawer: () => void;
 }
@@ -58,6 +63,7 @@ export function PostCard({
   isSubmitting,
   onToggleExpand,
   onSubmitComment,
+  onRelabelComment,
   onDeleteComment,
   onOpenDrawer,
 }: PostCardProps) {
@@ -259,7 +265,11 @@ export function PostCard({
                       <span className="text-xs font-semibold text-slate-900">
                         {comment.author}
                       </span>
-                      {comment.restoredByAdmin ? (
+                      {comment.humanLabel ? (
+                        <span className="rounded bg-[#FFF83F] px-1.5 py-0.5 text-[10px] font-medium text-slate-900">
+                          Koreksi: {comment.humanLabel}
+                        </span>
+                      ) : comment.restoredByAdmin ? (
                         <span className="rounded bg-[#FFF83F] px-1.5 py-0.5 text-[10px] font-medium text-slate-900">
                           Dipulihkan Admin
                         </span>
@@ -271,6 +281,22 @@ export function PostCard({
                       )}
                     </div>
                     <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Koreksi label untuk data latih"
+                        title="Koreksi label untuk data latih"
+                        value={comment.label}
+                        onChange={(e) =>
+                          onRelabelComment(
+                            comment.id,
+                            e.target.value as PredictionLabel
+                          )
+                        }
+                        className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 focus:border-[#2391FF] focus:outline-none"
+                      >
+                        <option value="aman">Label: Aman</option>
+                        <option value="spam">Label: Spam</option>
+                        <option value="hate_speech">Label: Hate Speech</option>
+                      </select>
                       <span className="text-[11px] text-slate-400">
                         {comment.timestamp}
                       </span>

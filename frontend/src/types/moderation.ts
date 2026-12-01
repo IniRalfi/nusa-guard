@@ -30,6 +30,8 @@ export interface PredictResponse {
   raw_text: string;
   clean_text: string;
   label: PredictionLabel;
+  predictedLabel?: PredictionLabel;
+  humanLabel?: PredictionLabel | null;
   confidence: number;
   probabilities: Probabilities;
   latency_ms: number;
@@ -49,6 +51,8 @@ export interface CommentItem {
   text: string;
   cleanText?: string;
   label: PredictionLabel;
+  predictedLabel?: PredictionLabel;
+  humanLabel?: PredictionLabel | null;
   confidence: number;
   timestamp: string;
   restoredByAdmin?: boolean;

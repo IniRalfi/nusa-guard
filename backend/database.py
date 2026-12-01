@@ -77,6 +77,7 @@ def init_db() -> None:
                 text TEXT NOT NULL,
                 clean_text TEXT,
                 label TEXT NOT NULL,
+                human_label TEXT,
                 confidence REAL NOT NULL,
                 status TEXT NOT NULL,
                 restored_by_admin INTEGER NOT NULL DEFAULT 0,
@@ -84,6 +85,12 @@ def init_db() -> None:
             )
             """
         )
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(comments)").fetchall()
+        }
+        if "human_label" not in columns:
+            conn.execute("ALTER TABLE comments ADD COLUMN human_label TEXT")
         row = conn.execute("SELECT COUNT(*) AS cnt FROM comments").fetchone()
         if row and row["cnt"] == 0:
             conn.executemany(
@@ -105,7 +112,9 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "author": row["author"],
         "text": row["text"],
         "cleanText": row["clean_text"],
-        "label": row["label"],
+        "label": row["human_label"] or row["label"],
+        "predictedLabel": row["label"],
+        "humanLabel": row["human_label"],
         "confidence": row["confidence"],
         "status": row["status"],
         "restoredByAdmin": bool(row["restored_by_admin"]),
@@ -184,6 +193,53 @@ def restore_comment(comment_id: str) -> bool:
         )
         conn.commit()
         return cur.rowcount > 0
+
+
+def relabel_comment(comment_id: str, new_label: str) -> bool:
+    """Assign a human-corrected label for active learning and update moderation status."""
+    new_status = "public" if new_label == "aman" else "quarantined"
+    restored_flag = 1 if new_label == "aman" else 0
+    with _get_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE comments
+            SET human_label = ?, status = ?, restored_by_admin = ?
+            WHERE id = ?
+            """,
+            (new_label, new_status, restored_flag, comment_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def export_training_csv() -> str:
+    """Export all comments with predicted and human-corrected labels as CSV."""
+    import csv
+    import io
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(
+        ["id", "text", "clean_text", "predicted_label", "human_label", "final_label", "created_at"]
+    )
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, text, clean_text, label, human_label, created_at FROM comments ORDER BY rowid DESC"
+        ).fetchall()
+        for row in rows:
+            final_label = row["human_label"] or row["label"]
+            writer.writerow(
+                [
+                    row["id"],
+                    row["text"],
+                    row["clean_text"] or "",
+                    row["label"],
+                    row["human_label"] or "",
+                    final_label,
+                    row["created_at"],
+                ]
+            )
+    return output.getvalue()
 
 
 def delete_comment(comment_id: str) -> bool:

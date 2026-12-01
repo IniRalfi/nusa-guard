@@ -12,6 +12,7 @@ import type {
   ApiConnectionStatus,
   CommentItem,
   HealthResponse,
+  PredictionLabel,
   PredictResponse,
 } from "@/types/moderation";
 
@@ -234,6 +235,54 @@ export default function HomePage() {
     }
   };
 
+  const handleRelabelComment = async (
+    commentId: string,
+    newLabel: PredictionLabel
+  ) => {
+    const existing =
+      publicComments.find((item) => item.id === commentId) ??
+      quarantinedComments.find((item) => item.id === commentId);
+    if (!existing) return;
+
+    try {
+      await fetch(`${API_BASE_URL}/api/comments/${commentId}/label`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: newLabel }),
+      });
+    } catch {
+      // Optimistic fallback if offline
+    }
+
+    const updated: CommentItem = {
+      ...existing,
+      label: newLabel,
+      humanLabel: newLabel,
+      restoredByAdmin: newLabel === "aman",
+    };
+
+    if (newLabel === "aman") {
+      setQuarantinedComments((prev) =>
+        prev.filter((item) => item.id !== commentId)
+      );
+      setPublicComments((prev) => [
+        updated,
+        ...prev.filter((item) => item.id !== commentId),
+      ]);
+    } else {
+      setPublicComments((prev) => prev.filter((item) => item.id !== commentId));
+      setQuarantinedComments((prev) => [
+        updated,
+        ...prev.filter((item) => item.id !== commentId),
+      ]);
+    }
+
+    setToast({
+      type: newLabel,
+      message: `Label komentar dikoreksi menjadi '${newLabel}' untuk persiapan data latih.`,
+    });
+  };
+
   const handleDeletePublicComment = async (commentId: string) => {
     try {
       await fetch(`${API_BASE_URL}/api/comments/${commentId}`, {
@@ -370,6 +419,7 @@ export default function HomePage() {
                 onSubmitComment={(postId, author, text) =>
                   submitCommentForPost(postId, author, text, true)
                 }
+                onRelabelComment={handleRelabelComment}
                 onDeleteComment={handleDeletePublicComment}
                 onOpenDrawer={() => setIsDrawerOpen(true)}
               />
@@ -397,10 +447,12 @@ export default function HomePage() {
         quarantinedComments={quarantinedComments}
         stats={sessionStats}
         isSubmitting={isSubmitting}
+        exportDatasetUrl={`${API_BASE_URL}/api/dataset/export`}
         onSimulateComment={async (author, text) => {
           await submitCommentForPost(expandedPostId || NEWS_POSTS[0].id, author, text, true);
         }}
         onInspectQuarantinedComment={handleInspectQuarantinedComment}
+        onRelabelComment={handleRelabelComment}
         onRestoreComment={handleRestoreComment}
         onDeleteQuarantinedComment={handleDeleteQuarantinedComment}
       />
