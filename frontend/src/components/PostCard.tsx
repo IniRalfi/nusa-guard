@@ -40,7 +40,7 @@ const QUICK_TEST_PRESETS = [
     id: "spam",
     label: "Contoh Spam",
     author: "Promo_Kilat",
-    text: "Cek IG kita kak, sedia peninggi badan ampuh naik 10cm dlm seminggu hub wa.me/628123",
+    text: "Slot gacor hari ini pasti maxwin, daftar sekarang di situsjudi bonus 100%!",
   },
   {
     id: "hate_speech",

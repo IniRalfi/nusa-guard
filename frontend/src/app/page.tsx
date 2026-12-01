@@ -15,8 +15,7 @@ import type {
   PredictResponse,
 } from "@/types/moderation";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 interface ToastState {
   type: "aman" | "spam" | "hate_speech" | "error";
@@ -24,24 +23,17 @@ interface ToastState {
 }
 
 export default function HomePage() {
-  const [connectionStatus, setConnectionStatus] =
-    useState<ApiConnectionStatus>("checking");
+  const [connectionStatus, setConnectionStatus] = useState<ApiConnectionStatus>("checking");
   const [healthInfo, setHealthInfo] = useState<HealthResponse | null>(null);
 
   const [selectedCategory, setSelectedCategory] = useState("Semua");
-  const [expandedPostId, setExpandedPostId] = useState<string>(
-    NEWS_POSTS[0].id
-  );
+  const [expandedPostId, setExpandedPostId] = useState<string>(NEWS_POSTS[0].id);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [publicComments, setPublicComments] =
-    useState<CommentItem[]>(INITIAL_COMMENTS);
-  const [quarantinedComments, setQuarantinedComments] = useState<CommentItem[]>(
-    []
-  );
-  const [latestPrediction, setLatestPrediction] =
-    useState<PredictResponse | null>(null);
+  const [publicComments, setPublicComments] = useState<CommentItem[]>(INITIAL_COMMENTS);
+  const [quarantinedComments, setQuarantinedComments] = useState<CommentItem[]>([]);
+  const [latestPrediction, setLatestPrediction] = useState<PredictResponse | null>(null);
 
   const [submittedCount, setSubmittedCount] = useState(0);
   const [passedCount, setPassedCount] = useState(0);
@@ -97,12 +89,8 @@ export default function HomePage() {
       })
       .then(({ comments }) => {
         if (!active || !Array.isArray(comments)) return;
-        setPublicComments(
-          comments.filter((item) => item.status !== "quarantined")
-        );
-        setQuarantinedComments(
-          comments.filter((item) => item.status === "quarantined")
-        );
+        setPublicComments(comments.filter((item) => item.status !== "quarantined"));
+        setQuarantinedComments(comments.filter((item) => item.status === "quarantined"));
       })
       .catch(() => {
         // Keep initial fallback comments when backend is offline
@@ -150,9 +138,7 @@ export default function HomePage() {
       setConnectionStatus("online");
 
       const newComment: CommentItem = {
-        id:
-          data.comment_id ??
-          `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        id: data.comment_id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         postId,
         author: trimmedAuthor,
         text: data.raw_text,
@@ -212,13 +198,8 @@ export default function HomePage() {
       // Optimistic fallback if offline
     }
 
-    setQuarantinedComments((prev) =>
-      prev.filter((item) => item.id !== commentId)
-    );
-    setPublicComments((prev) => [
-      { ...target, restoredByAdmin: true },
-      ...prev,
-    ]);
+    setQuarantinedComments((prev) => prev.filter((item) => item.id !== commentId));
+    setPublicComments((prev) => [{ ...target, restoredByAdmin: true }, ...prev]);
     setToast({
       type: "aman",
       message: `Komentar dari ${target.author} dipulihkan ke feed publik.`,
@@ -276,9 +257,7 @@ export default function HomePage() {
     } catch {
       // Optimistic fallback if offline
     }
-    setQuarantinedComments((prev) =>
-      prev.filter((item) => item.id !== commentId)
-    );
+    setQuarantinedComments((prev) => prev.filter((item) => item.id !== commentId));
     setToast({
       type: "aman",
       message: "Komentar dari karantina berhasil dihapus permanen.",
@@ -329,9 +308,7 @@ export default function HomePage() {
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
             )}
             <div className="space-y-1">
-              <p className="text-xs font-medium leading-relaxed sm:text-sm">
-                {toast.message}
-              </p>
+              <p className="text-xs font-medium leading-relaxed sm:text-sm">{toast.message}</p>
               {toast.type !== "error" && !isDrawerOpen && (
                 <button
                   type="button"
@@ -388,9 +365,7 @@ export default function HomePage() {
                 isExpanded={expandedPostId === post.id}
                 isSubmitting={isSubmitting}
                 onToggleExpand={() =>
-                  setExpandedPostId((prev) =>
-                    prev === post.id ? "" : post.id
-                  )
+                  setExpandedPostId((prev) => (prev === post.id ? "" : post.id))
                 }
                 onSubmitComment={(postId, author, text) =>
                   submitCommentForPost(postId, author, text, true)
@@ -423,12 +398,7 @@ export default function HomePage() {
         stats={sessionStats}
         isSubmitting={isSubmitting}
         onSimulateComment={async (author, text) => {
-          await submitCommentForPost(
-            expandedPostId || NEWS_POSTS[0].id,
-            author,
-            text,
-            true
-          );
+          await submitCommentForPost(expandedPostId || NEWS_POSTS[0].id, author, text, true);
         }}
         onInspectQuarantinedComment={handleInspectQuarantinedComment}
         onRestoreComment={handleRestoreComment}

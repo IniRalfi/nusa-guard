@@ -91,8 +91,17 @@ def _normalize_token_detailed(
     leet_fix: dict[str, str] | None = None
     slang_fix: dict[str, str] | None = None
 
+    # Collapse 3+ repeated letters (e.g. anjiiing -> anjiing)
+    token = re.sub(r"([a-z])\1{2,}", r"\1\1", token)
+
+    # Translate leetspeak digits inside words (e.g. p3nipu -> penipu, 4njing -> anjing)
+    # while leaving measurement prefixes like 10cm untouched.
     if any(ch.isalpha() for ch in token) and any(ch.isdigit() for ch in token):
-        translated = token.translate(LEETSPEAK_MAP)
+        translated = re.sub(
+            r"(?<=[a-z])[01345678](?=[a-z])|^[01345678](?=[a-z]{3,})",
+            lambda m: m.group(0).translate(LEETSPEAK_MAP),
+            token,
+        )
         if translated != token:
             leet_fix = {"original": token, "normalized": translated}
         token = translated

@@ -13,5 +13,6 @@ frontend/out/
 .env
 .env*.local
 
-# OS / IDE
+# OS / IDE / Archives
 .DS_Store
+*.zip

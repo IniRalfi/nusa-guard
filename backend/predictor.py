@@ -8,7 +8,13 @@ from preprocessing import analyze_text
 
 PredictionLabel = Literal["aman", "spam", "hate_speech"]
 VALID_LABELS: tuple[PredictionLabel, ...] = ("aman", "spam", "hate_speech")
-MODEL_PATH = Path(__file__).resolve().parent / "models" / "model_pipeline.joblib"
+MODEL_DIR = Path(__file__).resolve().parent / "models"
+MODEL_CANDIDATES: tuple[str, ...] = (
+    "model_moderasi.joblib",
+    "model_pipeline.joblib",
+    "model_moderasi_kel5.joblib",
+)
+MODEL_PATH = MODEL_DIR / MODEL_CANDIDATES[0]
 
 SPAM_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(https?://\S+|www\.\S+|wa\.me/\S+|bit\.ly/\S+)", re.IGNORECASE),
@@ -29,6 +35,8 @@ HATE_SPEECH_KEYWORDS: set[str] = {
     "goblok",
     "tolol",
     "bodoh",
+    "bego",
+    "bloon",
     "idiot",
     "brengsek",
     "bajingan",
@@ -43,9 +51,12 @@ HATE_SPEECH_KEYWORDS: set[str] = {
     "pengkhianat",
     "maling",
     "koruptor",
-    "hoax",
     "bacot",
     "tai",
+    "jelek",
+    "tidak guna",
+    "norak",
+    "kampungan",
 }
 
 
@@ -60,10 +71,16 @@ class NusaGuardPredictor:
         self._load_model()
 
     def _load_model(self) -> None:
-        if self.model_path.exists():
-            self.model = joblib.load(self.model_path)
-            self.model_loaded = True
-            self.mode = "ml_model"
+        candidates = [self.model_path] + [
+            MODEL_DIR / name for name in MODEL_CANDIDATES if (MODEL_DIR / name) != self.model_path
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                self.model_path = candidate
+                self.model = joblib.load(candidate)
+                self.model_loaded = True
+                self.mode = "ml_model"
+                return
 
     def predict(self, raw_text: str) -> dict[str, Any]:
         """Run text preprocessing and return classification label, probabilities, and explanation."""
@@ -160,6 +177,46 @@ class NusaGuardPredictor:
                 f"Token berkontribusi tertinggi: {', '.join(top_tokens)}."
             )
 
+        # Hybrid guard: catch explicit spam links/patterns or abusive keywords
+        # that the TF-IDF model missed when classifying as 'aman'.
+        if predicted_label == "aman":
+            hate_matches = self._find_hate_matches(cleaned)
+            spam_matches = self._find_spam_matches(raw_text)
+            has_url = bool(SPAM_PATTERNS[0].search(raw_text))
+
+            if hate_matches:
+                hs_score = min(0.84 + (len(hate_matches) - 1) * 0.04, 0.95)
+                remaining = round(1.0 - hs_score, 4)
+                spam_score = round(min(probabilities.get("spam", 0.04), remaining * 0.4), 4)
+                aman_score = round(1.0 - hs_score - spam_score, 4)
+                probabilities = {
+                    "aman": aman_score,
+                    "spam": spam_score,
+                    "hate_speech": round(hs_score, 4),
+                }
+                predicted_label = "hate_speech"
+                confidence = probabilities["hate_speech"]
+                top_tokens = hate_matches
+                reasons = [
+                    f"Ditahan oleh filter hibrida (ML + Rule Guard) karena terdeteksi kata bermuatan penghinaan atau ujaran kasar ({', '.join(hate_matches)})."
+                ]
+            elif (has_url and len(spam_matches) >= 1) or len(spam_matches) >= 2:
+                spam_score = min(0.84 + (len(spam_matches) - 1) * 0.03, 0.95)
+                remaining = round(1.0 - spam_score, 4)
+                hs_score = round(min(probabilities.get("hate_speech", 0.05), remaining * 0.4), 4)
+                aman_score = round(1.0 - spam_score - hs_score, 4)
+                probabilities = {
+                    "aman": aman_score,
+                    "spam": round(spam_score, 4),
+                    "hate_speech": hs_score,
+                }
+                predicted_label = "spam"
+                confidence = probabilities["spam"]
+                top_tokens = spam_matches
+                reasons = [
+                    f"Ditahan oleh filter hibrida (ML + Rule Guard) karena terdeteksi tautan/pola promosi ({', '.join(spam_matches)}) yang tidak terlihat setelah pembersihan URL."
+                ]
+
         return {
             "raw_text": raw_text,
             "clean_text": cleaned,
@@ -170,20 +227,26 @@ class NusaGuardPredictor:
             "reasons": reasons,
         }
 
-    def _predict_with_fallback(self, raw_text: str, cleaned: str) -> dict[str, Any]:
+    def _find_spam_matches(self, raw_text: str) -> list[str]:
         spam_matches: list[str] = []
         for pattern in SPAM_PATTERNS:
             for match in pattern.findall(raw_text):
                 token = str(match).strip()
                 if token and token.lower() not in [m.lower() for m in spam_matches]:
                     spam_matches.append(token)
+        return spam_matches
 
+    def _find_hate_matches(self, cleaned: str) -> list[str]:
         cleaned_tokens = set(cleaned.split())
-        hate_matches = sorted(
+        return sorted(
             kw
             for kw in HATE_SPEECH_KEYWORDS
             if kw in cleaned_tokens or (" " in kw and kw in cleaned)
         )
+
+    def _predict_with_fallback(self, raw_text: str, cleaned: str) -> dict[str, Any]:
+        spam_matches = self._find_spam_matches(raw_text)
+        hate_matches = self._find_hate_matches(cleaned)
 
         spam_hits = len(spam_matches)
         hate_hits = len(hate_matches)
